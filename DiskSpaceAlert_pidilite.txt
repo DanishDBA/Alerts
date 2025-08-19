@@ -1,0 +1,71 @@
+USE [master]
+GO
+
+/****** Object:  StoredProcedure [dbo].[DiskSpaceAlert]    Script Date: 9/6/2023 3:27:43 PM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+CREATE Procedure [dbo].[DiskSpaceAlert]
+
+As
+Begin
+declare @cnt int 
+
+create table #DriveSpaceLeft (Drive varchar(10), [total_space] bigint,
+                              [MB_Free] bigint, [percentage_free] decimal(12,2))
+insert #DriveSpaceLeft (Drive, [total_space],[MB_Free],[percentage_free])
+     SELECT DISTINCT 
+	--S.TOTAL_BYTES,s.available_bytes,s.logical_volume_name,*,
+			s.volume_mount_point [Drive],
+			CAST(s.TOTAL_BYTES / 1048576 as decimal(12,2)) [Total Space MBs],
+			CAST(s.available_bytes / 1048576 as decimal(12,2)) [AvailableMBs],
+			(CAST(s.available_bytes / 1048576 as decimal(12,2)) / 
+			CAST(s.TOTAL_BYTES / 1048576 as decimal(12,2)) * 100) [Percentage]
+		FROM 
+			sys.master_files f
+			CROSS APPLY sys.dm_os_volume_stats(f.database_id, f.[file_id]) s;
+	 SELECT @cnt=COUNT(*) FROM #DriveSpaceLeft  WHERE percentage_free < 20
+ 
+if (@cnt > 0)
+begin
+   	declare @strsubject varchar(100)
+	select @strsubject='Check drive space on 192.168.120.84 ' + @@SERVERNAME
+
+	declare @tableHTML  nvarchar(max);
+	set @tableHTML =
+	    N'<H1>Drives with less than 20% Free  - ' + @@SERVERNAME + '</H1>' +
+		N'<table border="1">' +
+		N'<tr><th>Drive</th>' +
+		N'<th>Total space</th>'+
+        N'<th>MB Free</th>'+
+	    N'<th>Percentage (%) Free</th></tr>' +
+	    CAST ( ( SELECT td = [Drive], '',
+                		td = [total_space], '',
+						td = [MB_Free], '      ',
+						td = [percentage_free]
+						FROM #DriveSpaceLeft WHERE percentage_free < 20
+				  FOR XML PATH('tr'), TYPE 
+		) AS NVARCHAR(MAX) ) +
+		N'</table>' ;
+
+	EXEC msdb.dbo.sp_send_dbmail
+	@recipients='amol.sugave@cloverinfotech.com;sql;cloversqlconnect@cloverinfotech.com;sql.support@pidilite.co.in',
+	@subject = @strsubject,
+	@body = @tableHTML,
+	@body_format = 'HTML' ,
+	@profile_name='sql_profile'
+	
+end
+DROP TABLE #DriveSpaceLeft
+End
+
+
+
+
+GO
+
+

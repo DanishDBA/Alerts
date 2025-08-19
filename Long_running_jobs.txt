@@ -1,0 +1,149 @@
+USE [dbadmin]
+GO
+
+/****** Object:  StoredProcedure [dbo].[clover_usp_AlertsLongRunningJobs]    Script Date: 9/1/2023 5:52:29 AM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+--Text
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+
+
+-- =============================================  
+-- Author:  Swami chilka  
+-- Create date: 27 Feb 2013  
+-- Description: This procedure will alert you, if there are any long running jobs.  
+-- Modified by Sushant T. Yadav. on 02th Nov 2014 Old condition @count >0 
+-- =============================================  
+CREATE PROCEDURE [dbo].[clover_usp_AlertsLongRunningJobs]   
+ -- Add the parameters for the stored procedure here  
+ --<@Param1, sysname, @p1> <Datatype_For_Param1, , int> = <Default_Value_For_Param1, , 0>,   
+ --<@Param2, sysname, @p2> <Datatype_For_Param2, , int> = <Default_Value_For_Param2, , 0>  
+   
+AS  
+BEGIN  
+ -- SET NOCOUNT ON added to prevent extra result sets from  
+ -- interfering with SELECT statements.  
+  SET NOCOUNT ON;  
+SET ANSI_WARNINGS OFF;  
+  
+IF OBJECT_ID('Job_Activity') IS NOT NULL  
+   DROP TABLE Job_Activity;  
+   
+ -- Here the progrom goes.  
+with cte as  
+(  
+  
+select max(ja.start_execution_date)as start_date,jb.name,ja.job_id  from msdb.dbo.sysjobactivity ja  
+inner join msdb.dbo.sysjobs jb  
+on ja.job_id=jb.job_id   
+group by jb.name , ja.job_id  
+--order by jb.name  
+)  
+select cte.name,  ja.session_id, ja.start_execution_date,ja.stop_execution_date, avg.AvgRuntimeOnSucceed,   
+CASE WHEN ja.stop_execution_date is not null THEN   
+ DATEDIFF(ss,ja.start_execution_date,ja.stop_execution_date)  ELSE 0 END  'ActualRuntime',  
+CASE WHEN ja.stop_execution_date is  null THEN   
+ DATEDIFF(ss,ja.start_execution_date,GETDATE()) ELSE 0 END  'CurrentRunningtime',  
+CASE WHEN ja.stop_execution_date is  null THEN 'JobRunning'  
+     WHEN(DATEDIFF(ss,ja.start_execution_date,ja.stop_execution_date)) > avg.AvgRuntimeOnSucceed THEN 'LongRunning-History'  
+   ELSE 'NormalRunning-History' END  'Job_History',  
+CASE WHEN  ja.stop_execution_date is  null THEN  
+  CASE WHEN(DATEDIFF(ss,ja.start_execution_date,GETDATE() )) > avg.AvgRuntimeOnSucceed THEN 'LongRunning-NOW'  
+  ELSE 'NormalRunning-NOW' END  
+ ELSE 'JobAlreadyDone'  
+END 'JobRunningStatus'  
+-- INSERTING RESULTSET INTO TEMPTABLE  
+   INTO Job_Activity  
+from msdb.dbo.sysjobactivity ja  
+inner join cte  
+on ja.job_id  = cte.job_id and ja.start_execution_date =cte.start_date   
+left outer join (SELECT job_id,  
+ AVG  
+ ((run_duration/10000 * 3600) + ((run_duration%10000)/100*60) + (run_duration%10000)%100)  
+ +  
+ STDEV  
+ ((run_duration/10000 * 3600) + ((run_duration%10000)/100*60) + (run_duration%10000)%100) AS 'AvgRuntimeOnSucceed'  
+  FROM msdb.dbo.sysjobhistory  
+    
+ WHERE step_id = 0 AND run_status = 1  
+ GROUP BY job_id ) avg  
+ on ja.job_id = avg.job_id  
+where ja.start_execution_date is not null   
+order by cte.name, ja.start_execution_date desc;  
+  
+  
+  
+  
+    -- SELECT statements for procedure here  
+      
+DECLARE @count  int  
+SELECT @count=count(*) FROM Job_Activity WHERE JobRunningStatus= 'LongRunning-NOW'  AND [CurrentRunningtime]>[AvgRuntimeOnSucceed]+1800    
+  
+-- IF there is any long running jobs then it will be mailed.  
+IF @Count =1 or   @Count >1 
+--if @@ROWCOUNT > 0  
+  
+BEGIN    
+  
+ declare @servername1 nvarchar(40)
+  
+set @servername1 = (select local_net_address from sys.dm_exec_connections where session_id=@@SPID)  
+ 
+ DECLARE @tableHTML  NVARCHAR(MAX) ;  
+ SET @tableHTML =  
+   'Dear Team, <BR><BR> Kindly Check This Job on ' + @servername1 + ' Server. <br><br>' +  
+    N'<table border=1>' +  
+    N'<tr>' +  
+    N'<th>Job Name</th>' +  
+    N'<th>Start Execution Date</th>' +  
+    N'<th>Avg Runtime On Succeed</th>' +  
+    N'<th>Current Running Time</th>' +  
+    N'<th>Job Running Status</th>' +  
+    N'</tr>' +  
+    CAST ( (   
+SELECT td=[name],''  
+       ,td=[start_execution_date],''  
+       ,td=[AvgRuntimeOnSucceed] ,''  
+       ,td=[CurrentRunningTime],''  
+       ,td=[JobRunningStatus] ,''  
+FROM Job_Activity   
+WHERE JobRunningStatus= 'LongRunning-NOW' and name <> 'AlertsLongRunningJobs'  
+   
+      FOR XML PATH('tr'), TYPE   
+    ) AS NVARCHAR(MAX) ) +  
+    N'</table>' +  
+    '<br><br>Regards, <br> MSSQL - DBA.'; 
+DECLARE @vsubject AS NVARCHAR (255) 
+                 
+
+set @vsubject = 'Alert long running job on ' + @servername1 + ' PRODUCTION SERVER ' + @@SERVERNAME      
+
+EXEC [10.1.62.137,50243].msdb.dbo.sp_send_dbmail  
+@profile_name = 'DBAMON',    --- profile name
+
+      @recipients = 'Baiju.Jha@adityabirlacapital.com;cloversqlconnect@cloverinfotech.com',
+      @subject = @vsubject,     --- change server IP
+      @body = @tableHTML,  
+      @body_format = 'HTML';  
+  
+END 
+  
+END  
+SET ANSI_WARNINGS ON  
+
+
+
+
+
+
+
+GO
+
+

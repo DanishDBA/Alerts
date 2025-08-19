@@ -1,0 +1,71 @@
+USE [dbadmin]
+GO
+
+/****** Object:  StoredProcedure [dbo].[Clover_AlertForLowMemory]    Script Date: 9/1/2023 1:49:34 AM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+
+
+
+
+
+
+
+
+Create PROCEDURE [dbo].[Clover_AlertForLowMemory_new]
+AS
+BEGIN
+	-- SET NOCOUNT ON added to prevent extra result sets from
+	-- interfering with SELECT statements.
+	SET NOCOUNT ON;
+
+    -- Insert statements for procedure here
+	declare @availmemory int
+	declare @subjectline varchar(max)
+	declare @bodydesc varchar(max)
+	declare @servername1 nvarchar(40)
+	set @servername1 = (select local_net_address from sys.dm_exec_connections where session_id=@@SPID)   
+	select  @availmemory= available_physical_memory_kb/1024 from  sys.dm_os_sys_memory
+--print   @availmemory
+	--set @availmemory=1900
+	IF @availmemory < 8240
+
+	BEGIN
+		set @subjectline= 'On '+  @servername1  +' Server - AVAILABLE MEMORY IS LOW  ' + convert(varchar(10),@availmemory) + ' MB'
+        set	@bodydesc = 'Memory low on ' + @servername1 +
+' Kindly check the server, in order to avoid the issues.
+
+Regards,
+MSSQL DBA.'
+
+    EXEC [msdb].[dbo].[sp_send_dbmail]
+
+	@recipients='amol.sugave@cloverinfotech.com;sql;cloversqlconnect@cloverinfotech.com;sql.support@pidilite.co.in',
+
+	@profile_name = 'sql_profile',    
+
+	@subject = @subjectline,
+
+	@body = @bodydesc
+	
+	END
+END
+
+
+
+
+
+
+
+
+
+
+
+GO
+
+

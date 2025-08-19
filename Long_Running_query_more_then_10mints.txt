@@ -1,0 +1,76 @@
+USE [dbadmin]
+GO
+
+/****** Object:  StoredProcedure [dbo].[Alerts_Long_Runquery]    Script Date: 9/1/2023 6:05:47 AM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+
+
+
+
+
+
+
+--select * from msdb..sysmail_profile                
+CREATE procedure [dbo].[clover_Alerts_Long_Runquery]                
+as     
+declare @servername1 nvarchar(40)
+set @servername1 = (select local_net_address from sys.dm_exec_connections where session_id=@@SPID)  
+           
+DECLARE @tableHTML  NVARCHAR(MAX)   
+if(  
+SELECT  count(req.session_id)  
+FROM sys.dm_exec_requests req        
+CROSS APPLY sys.dm_exec_sql_text(sql_handle) AS sqltext  
+left join sys.dm_exec_sessions s 
+on req.session_id=s.session_id      
+where req.status in ('RUNNING','SUSPENDED','RUNNABLE') and req.command<>'BACKUP DATABASE' and sqltext.TEXT not like '%sp_readrequest%' 
+AND ((DATEPART(minute,getdate())-(DATEPART(MINUTE,req.start_time))))>10)>=1  
+begin           
+print 'CPU Alert Condition True, Sending Email..'               
+SET @tableHTML =                    
+N'<H1 bgcolor="green">Long Running Query</H1>' +                    
+N'<H2 bgcolor="green">Query Details</H2>' +                   
+ N'<table border="1">' +                  
+   N'<tr bgcolor="green"><th>Query</th><th>Session_Id</th><th>Status</th><th>Command</th><th>Database</th><th>Start-Time</th>'+                
+   CAST ((  
+   SELECT         
+  td=sqltext.TEXT,'',        
+  td=req.session_id,'',        
+  td=req.status,'',        
+  td=req.command,'',        
+  td=Db_name(req.database_ID),'',        
+  td=req.start_time,''        
+ FROM sys.dm_exec_requests req    
+left join sys.dm_exec_sessions s  
+on req.session_id=s.session_id   
+CROSS APPLY sys.dm_exec_sql_text(sql_handle) AS sqltext        
+where ((DATEPART(MINUTE,getdate())-(DATEPART(MINUTE,req.start_time))))>10         
+AND req.status in ('RUNNING','SUSPENDED','RUNNABLE')  and req.command<>'BACKUP DATABASE' and sqltext.TEXT not like '%sp_readrequest%'      
+     FOR XML PATH('tr'), TYPE )AS NVARCHAR(MAX))+N'</table>'  
+
+DECLARE @vsubject AS NVARCHAR (255) 
+                
+set @vsubject = 'Query Running More than 10 Minutes on ' + @servername1 + ' PRODUCTION SERVER ' + @@SERVERNAME                  
+     -- Change SQL Server Email notification code here                
+     EXEC [10.1.62.137,50243].msdb.dbo.sp_send_dbmail                 
+     @recipients='cloversqlconnect@cloverinfotech.com;Baiju.Jha@adityabirlacapital.com',
+	 --@copy_recipients='saravanakumark@chola.murugappa.com;ramachandrank@chola.murugappa.com', 
+     @profile_name = 'DBAMON',
+     @subject = @vsubject,               
+     @body = @tableHTML,@body_format = 'HTML';                
+     end 
+
+
+
+
+
+
+GO
+
+
