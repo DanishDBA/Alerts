@@ -1,0 +1,165 @@
+USE dbadmin
+GO
+
+/****** Object:  Table [dbo].[sp_who4_output]    Script Date: 7/23/2022 2:55:43 PM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+CREATE TABLE [dbo].[sp_who4_output](
+	[CURRENTDATE] [datetime] NOT NULL,
+	[session_id] [smallint] NOT NULL,
+	[status] [nvarchar](30) NOT NULL,
+	[BlockedBy] [smallint] NULL,
+	[wait_type] [nvarchar](60) NULL,
+	[wait_resource] [nvarchar](256) NOT NULL,
+	[Wait_sec] [numeric](17, 6) NULL,
+	[cpu_time] [int] NOT NULL,
+	[logical_reads] [bigint] NOT NULL,
+	[reads] [bigint] NOT NULL,
+	[writes] [bigint] NOT NULL,
+	[Elaps_Sec] [numeric](17, 6) NULL,
+	[statement_text] [nvarchar](max) NULL,
+	[command_text] [nvarchar](max) NULL,
+	[command] [nvarchar](16) NOT NULL,
+	[login_name] [nvarchar](128) NOT NULL,
+	[host_name] [nvarchar](128) NULL,
+	[program_name] [nvarchar](128) NULL,
+	[last_request_end_time] [datetime] NULL,
+	[login_time] [datetime] NOT NULL,
+	[open_transaction_count] [int] NOT NULL,
+	[database_name] [nvarchar](128) NULL
+) ON [PRIMARY] TEXTIMAGE_ON [PRIMARY]
+
+GO
+
+
+
+--Script of Job
+
+USE [msdb]
+GO
+
+/****** Object:  Job [clover_sp_who4 capture]    Script Date: 7/23/2022 2:58:42 PM ******/
+BEGIN TRANSACTION
+DECLARE @ReturnCode INT
+SELECT @ReturnCode = 0
+/****** Object:  JobCategory [[Uncategorized (Local)]]    Script Date: 7/23/2022 2:58:42 PM ******/
+IF NOT EXISTS (SELECT name FROM msdb.dbo.syscategories WHERE name=N'[Uncategorized (Local)]' AND category_class=1)
+BEGIN
+EXEC @ReturnCode = msdb.dbo.sp_add_category @class=N'JOB', @type=N'LOCAL', @name=N'[Uncategorized (Local)]'
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+
+END
+
+DECLARE @jobId BINARY(16)
+EXEC @ReturnCode =  msdb.dbo.sp_add_job @job_name=N'clover_sp_who4 capture', 
+		@enabled=1, 
+		@notify_level_eventlog=0, 
+		@notify_level_email=0, 
+		@notify_level_netsend=0, 
+		@notify_level_page=0, 
+		@delete_level=0, 
+		@description=N'No description available.', 
+		@category_name=N'[Uncategorized (Local)]', 
+		@owner_login_name=N'SQLDB', @job_id = @jobId OUTPUT
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+/****** Object:  Step [sp_Who4 output]    Script Date: 7/23/2022 2:58:42 PM ******/
+EXEC @ReturnCode = msdb.dbo.sp_add_jobstep @job_id=@jobId, @step_name=N'sp_Who4 output', 
+		@step_id=1, 
+		@cmdexec_success_code=0, 
+		@on_success_action=3, 
+		@on_success_step_id=0, 
+		@on_fail_action=3, 
+		@on_fail_step_id=0, 
+		@retry_attempts=0, 
+		@retry_interval=0, 
+		@os_run_priority=0, @subsystem=N'TSQL', 
+		@command=N'insert into  dbo.sp_who4_output
+ SELECT   getdate()as RUN_TIME, s.session_id, 
+                 r.status, 
+                 r.blocking_session_id                                 ''BlockedBy'', 
+                 r.wait_type, 
+                 wait_resource, 
+                 r.wait_time / 1000.0                             ''Wait_sec'', 
+                 r.cpu_time, 
+                 r.logical_reads, 
+                 r.reads, 
+                 r.writes, 
+                 r.total_elapsed_time / (1000.0)                    ''Elaps_Sec'', 
+                 Substring(st.TEXT,(r.statement_start_offset / 2) + 1, 
+                           ((CASE r.statement_end_offset 
+                               WHEN -1 
+                               THEN Datalength(st.TEXT) 
+                               ELSE r.statement_end_offset 
+                             END - r.statement_start_offset) / 2) + 1) AS statement_text, 
+                 Coalesce(Quotename(Db_name(st.dbid)) + N''.'' + Quotename(Object_schema_name(st.objectid,st.dbid)) + N''.'' + Quotename(Object_name(st.objectid,st.dbid)), 
+                          '''''''') AS command_text, 
+                 r.command, 
+                 s.login_name, 
+                 s.host_name, 
+                 s.program_name, 
+                 s.last_request_end_time, 
+                 s.login_time, 
+                 r.open_transaction_count, 
+				 Db_name(r.database_id)
+
+        FROM     sys.dm_exec_sessions AS s 
+                 JOIN sys.dm_exec_requests AS r 
+                   ON r.session_id = s.session_id 
+                 CROSS APPLY sys.Dm_exec_sql_text(r.sql_handle) AS st   where  r.wait_type <> ''SP_SERVER_DIAGNOSTICS_SLEEP''
+             ORDER BY r.status, 
+                 r.blocking_session_id, 
+                 s.session_id', 
+		@database_name=N'dbadmin', 
+		@flags=0
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+/****** Object:  Step [delete with 30 days retaintion]    Script Date: 7/23/2022 2:58:42 PM ******/
+EXEC @ReturnCode = msdb.dbo.sp_add_jobstep @job_id=@jobId, @step_name=N'delete with 30 days retaintion', 
+		@step_id=2, 
+		@cmdexec_success_code=0, 
+		@on_success_action=1, 
+		@on_success_step_id=0, 
+		@on_fail_action=2, 
+		@on_fail_step_id=0, 
+		@retry_attempts=0, 
+		@retry_interval=0, 
+		@os_run_priority=0, @subsystem=N'TSQL', 
+		@command=N'delete FROM dbo.sp_who4_output
+WHERE CURRENTDATE <= DATEADD(day,-30, getdate())', 
+		@database_name=N'dbadmin', 
+		@flags=0
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+EXEC @ReturnCode = msdb.dbo.sp_update_job @job_id = @jobId, @start_step_id = 1
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+EXEC @ReturnCode = msdb.dbo.sp_add_jobschedule @job_id=@jobId, @name=N'1', 
+		@enabled=1, 
+		@freq_type=4, 
+		@freq_interval=1, 
+		@freq_subday_type=4, 
+		@freq_subday_interval=1, 
+		@freq_relative_interval=0, 
+		@freq_recurrence_factor=0, 
+		@active_start_date=20211005, 
+		@active_end_date=99991231, 
+		@active_start_time=0, 
+		@active_end_time=235959, 
+		@schedule_uid=N'f987a7c1-fca4-49b5-aeb8-04f38f83a96b'
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+EXEC @ReturnCode = msdb.dbo.sp_add_jobserver @job_id = @jobId, @server_name = N'(local)'
+IF (@@ERROR <> 0 OR @ReturnCode <> 0) GOTO QuitWithRollback
+COMMIT TRANSACTION
+GOTO EndSave
+QuitWithRollback:
+    IF (@@TRANCOUNT > 0) ROLLBACK TRANSACTION
+EndSave:
+
+GO
+
+
+
+
+

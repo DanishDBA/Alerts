@@ -1,0 +1,72 @@
+USE [master]
+GO
+
+/****** Object:  StoredProcedure [dbo].[Logship & AlwaysON Monitor]    Script Date: 9/12/2016 8:09:00 PM ******/
+SET ANSI_NULLS ON
+GO
+
+SET QUOTED_IDENTIFIER ON
+GO
+
+
+CREATE procedure [dbo].[Logship & AlwaysON Monitor]              
+as             
+DECLARE @tableHTML  NVARCHAR(MAX) 
+DECLARE @tableHTML1  NVARCHAR(MAX) 
+DECLARE @vBody AS NVARCHAR (MAX)   
+create table #tmp
+(
+DBname varchar(50),[Primary Server] varchar(50),[Last restore date] datetime,Latency int,[Logshipping Status] varchar(50)
+)
+
+insert into #tmp
+exec logshipmonitor
+SET @tableHTML =                  
+N'<center> <H1 bgcolor="green">Logship Monitoring</H1></center>' +                                
+ N'<table border="1">' +                
+   N'<tr bgcolor="#00ffff"><th>DBname</th><th>Secondary Server</th><th>Last restore date</th><th>Latency</th><th>Logshipping Status</th>'+              
+   CAST ((
+select 
+td=DBname,'',  
+td=[Primary Server],'',
+td=[Last restore date],'',
+td=Latency,'',
+td=[Logshipping Status],''
+ from #tmp
+ FOR XML PATH('tr'), TYPE )AS NVARCHAR(MAX))+N'</table>'      
+ 
+create table #tmp1
+(
+AGGroupName varchar(50),InstanceName varchar(50),Role_desc varchar(15),DBName varchar(20),[Sync Status] varchar(50)
+)
+
+insert into #tmp1
+exec AlwaysOn_Monitor
+SET @tableHTML1 =                  
+N'<center> <H1 bgcolor="green">AlwaysOn Monitoring</H1></center>' +                                 
+ N'<table border="1">' +                
+   N'<tr bgcolor="#00ffff"><th>AGGroupName</th><th>InstanceName</th><th>Role_desc</th><th>DBName</th><th>Sync Status</th>'+              
+   CAST ((
+select 
+td=AGGroupName,'',  
+td=InstanceName,'',
+td=Role_desc,'',
+td=DBName,'',
+td=[Sync Status],''
+ from #tmp1
+ FOR XML PATH('tr'), TYPE )AS NVARCHAR(MAX))+N'</table1>'   
+  Set @vBody=@tableHTML+@tableHTML1
+     -- Change SQL Server Email notification code here              
+     EXEC msdb.dbo.sp_send_dbmail               
+     --@recipients='Rlife.itsqldba@relianceada.com;Mustufa.Rangwala@rcap.co.in;tushar.h.gaikwad@rcap.co.in;abhijit.shedulkar@cloverinfotech.com;rahul.jadhav@cloverinfotech.com',              
+     @recipients='dbreports@mfuindia.com;cloversqlconnect@cloverinfotech.com',              
+     @profile_name = 'DBMail',                  
+     @subject = 'Logshipping & AlwaysOn Report ',              
+     @body =@vBody,
+     @body_format = 'HTML';               
+ DROP TABLE #tmp      
+ drop table #tmp1    
+
+GO
+
+
